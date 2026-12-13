@@ -1049,12 +1049,27 @@ async function loadPeer(){
  }
  throw Error('No se pudo conectar a PeerJS. Revisá tu conexión o probá una demo sin internet.')
 }
+// Opus: mono, 48 kbps, FEC to hide lost packets, no DTX (DTX cuts word endings).
+function opus(sdp){
+ const m=sdp.match(/a=rtpmap:(\d+) opus\/48000/i)
+ if(!m)return sdp
+ const pt=m[1],want={useinbandfec:'1',maxaveragebitrate:'48000',stereo:'0',usedtx:'0'}
+ const line=new RegExp('a=fmtp:'+pt+' ([^\\r\\n]*)')
+ const join=o=>Object.entries(o).map(([k,v])=>k+'='+v).join(';')
+ if(line.test(sdp))return sdp.replace(line,(_,p)=>{
+  const o=Object.fromEntries(p.split(';').map(x=>x.trim()).filter(Boolean).map(x=>x.split('=')))
+  return 'a=fmtp:'+pt+' '+join({...o,...want})
+ })
+ return sdp.replace(m[0],m[0]+'\r\na=fmtp:'+pt+' '+join(want))
+}
+const micSpec={audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}}
+const camSpec={video:{width:{ideal:640},height:{ideal:480},frameRate:{ideal:15,max:20}}}
 async function connect(key,name,game,attempt){
  await loadPeer();if(attempt!==session)return
  return new Promise((resolve,reject)=>{
   const owner=!key;code=key||randomCode()
   const peer=new window.Peer(owner?prefix+code:undefined,{debug:0,secure:true})
-  let upstream,opened=false,closed=false,changing=false
+  let upstream,opened=false,closed=false,changing=false,blank=null
   const pending=new Map(),guests=new Map(),outgoing=new Map(),incoming=new Map(),streams=new Map(),local=new MediaStream()
   let timer=setTimeout(()=>fail('No se pudo abrir la sala. Verificá la conexión y el código.'),18000)
   const live=()=>!closed&&session===attempt
@@ -1069,6 +1084,7 @@ async function connect(key,name,game,attempt){
   teardown=()=>{
    closed=true;clearTimeout(timer);pending.forEach(p=>clearTimeout(p.timeout));pending.clear();review=moderate=()=>{}
    local.getTracks().forEach(t=>t.stop())
+   if(blank){blank.v.stop();blank.a.stop();blank.ac.close().catch(()=>{})}
    peer.destroy();streamFor=()=>null;toggleMedia=()=>{};send=()=>{};deliver=()=>{}
   }
   function drop(id){
@@ -1179,18 +1195,55 @@ async function connect(key,name,game,attempt){
    c.on('close',cleanup)
    c.on('error',cleanup)
   })
-  // One outgoing call per participant. Replacing our stream never touches incoming calls.
+  // One outgoing call per participant, negotiated once with an audio and a video slot.
+  // Turning the mic or camera on or off swaps the track in its slot (replaceTrack), so the call never restarts.
   streamFor=id=>id===me?local:streams.get(id)||null
-  function syncMedia(refresh=false){
+  function placeholders(){
+   if(blank)return blank
+   const cv=document.createElement('canvas');cv.width=16;cv.height=12;cv.getContext('2d').fillRect(0,0,16,12)
+   const ac=new AudioContext()
+   blank={v:cv.captureStream(1).getVideoTracks()[0],a:ac.createMediaStreamDestination().stream.getAudioTracks()[0],ac}
+   return blank
+  }
+  function tune(c){
+   const pc=c.peerConnection
+   if(!pc)return
+   for(const t of pc.getTransceivers()){
+    const kind=t.receiver.track?.kind
+    if(!kind||t.stopped||t.currentDirection==='stopped')continue
+    const real=local.getTracks().find(x=>x.kind===kind)||null
+    if(t.sender.track!==real)t.sender.replaceTrack(real).catch(e=>console.warn('replaceTrack',e))
+    const p=t.sender.getParameters()
+    if(!p.encodings?.length)continue
+    const e=p.encodings[0]
+    if(kind==='audio')Object.assign(e,{priority:'high',networkPriority:'high',maxBitrate:64000})
+    else Object.assign(e,{priority:'low',networkPriority:'low',maxBitrate:350000,maxFramerate:15})
+    t.sender.setParameters(p).catch(e=>console.warn('setParameters',e))
+   }
+  }
+  function hook(id,c){
+   const go=()=>{
+    if(outgoing.get(id)!==c)return
+    const pc=c.peerConnection
+    if(!pc)return setTimeout(go,150)
+    tune(c)
+    pc.addEventListener('connectionstatechange',()=>{if(pc.connectionState==='connected'&&outgoing.get(id)===c)tune(c)})
+   }
+   go()
+  }
+  function syncMedia(){
    if(!live()||!state)return
    const ids=new Set(state.players.filter(p=>p.id!==me).map(p=>p.id))
-   for(const [id,c] of outgoing)if(refresh||!ids.has(id)){outgoing.delete(id);c.close()}
+   for(const [id,c] of outgoing)if(!ids.has(id)){outgoing.delete(id);c.close()}
    for(const [id,c] of incoming)if(!ids.has(id)){incoming.delete(id);streams.delete(id);c.close()}
-   if(local.getTracks().length)for(const id of ids){
-    if(outgoing.has(id))continue
-    let c=peer.call(id,local)
+   for(const id of ids){
+    const c0=outgoing.get(id)
+    if(c0){tune(c0);continue}
+    const b=placeholders()
+    const c=peer.call(id,new MediaStream([local.getAudioTracks()[0]||b.a,local.getVideoTracks()[0]||b.v]),{sdpTransform:opus})
     if(!c)continue
     outgoing.set(id,c)
+    hook(id,c)
     c.on('close',()=>{if(outgoing.get(id)===c)outgoing.delete(id)})
     c.on('error',()=>{if(live())show('No pudimos enviar el audio o el video a una persona.')})
    }
@@ -1206,13 +1259,13 @@ async function connect(key,name,game,attempt){
     })
     c.on('close',()=>{if(live()&&incoming.get(id)===c){incoming.delete(id);streams.delete(id);renderTiles()}})
     c.on('error',()=>{if(live())show('No pudimos recibir una cámara o micrófono.')})
-    c.answer()
+    c.answer(undefined,{sdpTransform:opus})
    }
    if(state?.players.some(p=>p.id===id))answer();else setTimeout(answer,1800)
   })
   const update=()=>{
    send({type:'media',audio:!!local.getAudioTracks().length,video:!!local.getVideoTracks().length})
-   syncMedia(true)
+   syncMedia()
   }
   toggleMedia=async kind=>{
    if(changing||!live())return
@@ -1222,7 +1275,7 @@ async function connect(key,name,game,attempt){
     if(track){local.removeTrack(track);track.stop()}
     else{
      if(!navigator.mediaDevices?.getUserMedia)throw Error()
-     const capture=await navigator.mediaDevices.getUserMedia(kind==='video'?{video:{width:{ideal:640},height:{ideal:480},frameRate:{ideal:20}}}:{audio:{echoCancellation:true,noiseSuppression:true}})
+     const capture=await navigator.mediaDevices.getUserMedia(kind==='video'?camSpec:micSpec)
      if(!live()){capture.getTracks().forEach(t=>t.stop());return}
      track=capture.getTracks()[0];local.addTrack(track)
      track.onended=()=>{if(live()){local.removeTrack(track);update()}}
