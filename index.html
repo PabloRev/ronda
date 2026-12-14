@@ -152,6 +152,18 @@ blockquote{font-weight:650;background:#ffffff9e;padding:16px;border-radius:14px;
 #seats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin:12px auto}
 #tableSetup .row .btn{min-height:36px;padding:6px 11px}
 @media(max-width:580px){.toptest .btn{width:100%}}
+.flavors{border:0;padding:0;margin:12px 0 0;display:flex;flex-wrap:wrap;gap:8px}
+.flavors legend{font-weight:850;padding:0;margin-bottom:6px;width:100%}
+.flavors label{margin:0;display:flex;align-items:center;gap:7px;background:#fff;border:2px solid #ccc;border-radius:12px;padding:8px 12px;cursor:pointer;font-size:.89rem}
+.flavors label:has(input:checked){border-color:var(--ink);background:#ffe28a;box-shadow:1px 2px var(--ink)}
+.flavors input{width:auto;margin:0;accent-color:var(--ink)}
+.flavors .flavorNote{width:100%;margin:2px 0 0}
+.extras{margin-top:22px;padding:16px;border:var(--line);border-radius:16px;background:#fff;text-align:left}
+.extras h3{margin:0 0 4px}
+.extraForm{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 8px}
+.extraForm input{flex:1 1 180px;min-width:0}
+.extraList{list-style:none;padding:0;margin:8px 0;display:grid;gap:6px}
+.extraList li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#faf9f4;border-radius:10px;overflow-wrap:anywhere}
 </style>
 </head><body><nav></nav><main><div class="pad"><h2>Ronda</h2><p>Si esta pantalla no cambia, abrí el enlace en Chrome o descargá el archivo y abrilo en el navegador. La vista previa puede bloquear los juegos, la cámara y la conexión.</p></div></main><dialog></dialog><div class="toast" role="status" hidden></div>
 <script>(()=>{'use strict';
@@ -374,7 +386,7 @@ function start(r,demo=false){
  let guess=numGame(r.game)
  if(r.round===5&&!guess)lobby(r)
  if(!r.round){
-  r.pack=shuffle(r.game===0?Array.from({length:100},(_,i)=>i+1):r.game===1?dilemmas[r.mood]:r.game===2?characters:topics[r.topic])
+  r.pack=shuffle(r.game===0?Array.from({length:100},(_,i)=>i+1):r.game===1?pool(r,'either'):r.game===2?characters:topics[r.topic])
  }
  r.phase='play';r.round++;r.turn++;r.winner=null;r.q=null;r.correct=null
  if(guess){
@@ -389,6 +401,36 @@ function start(r,demo=false){
   }
  }
  r.players.forEach(p=>{p.vote=null;p.hints=[];p.last='';p.tries=0})
+}
+// Preguntas que suma el grupo en el lobby. Cada uno ve las suyas; del resto solo la cantidad,
+// así nadie conoce de antemano la palabra ajena.
+function extraAction(r,p,a){
+ const kind=kindFor(r.game)
+ if(r.phase!=='lobby'||!kind)return
+ r.extra=r.extra||[]
+ if(a.type==='unextra'){
+  const i=r.extra.findIndex(x=>x.id===a.value&&x.by===p.id)
+  if(i<0)return
+  r.extra.splice(i,1);return true
+ }
+ let v=a.value
+ if(kind==='either'){
+  if(!Array.isArray(v)||v.length!==2||v.some(x=>typeof x!=='string'||!x.trim()||x.length>80))return
+  v=v.map(x=>x.trim());if(normalize(v[0])===normalize(v[1]))return
+ }else{
+  if(typeof v!=='string'||!v.trim()||v.length>(kind==='words'?24:140))return
+  v=v.trim()
+  if(kind==='words')v=[v,'Palabra del grupo','','La sumó alguien de la sala.']
+ }
+ const key=normalize(JSON.stringify(v))
+ if(r.extra.filter(x=>x.by===p.id&&x.kind===kind).length>=5||r.extra.length>=30||r.extra.some(x=>x.kind===kind&&normalize(JSON.stringify(x.value))===key))return
+ r.extraSerial=(r.extraSerial||0)+1
+ r.extra.push({id:r.extraSerial,kind,by:p.id,value:v});return true
+}
+function extrasView(r,id){
+ const kind=kindFor(r.game),list=(r.extra||[]).filter(x=>x.kind===kind)
+ const text=x=>kind==='either'?x.value.join(' o '):kind==='words'?x.value[0]:x.value
+ return {kind,mine:list.filter(x=>x.by===id).map(x=>({id:x.id,text:text(x)})),others:list.filter(x=>x.by!==id).length}
 }
 function finishVotes(r){
  if(r.phase!=='play'||numGame(r.game)||r.players.some(p=>p.vote===null))return
@@ -408,6 +450,7 @@ function action(r,id,a,demo=false){
    r.serial=(r.serial||0)+1;r.messages.push({seq:r.serial,name:p.name,text:a.value.trim().slice(0,160)})
    r.messages=r.messages.slice(-30);return true
  }
+ if(a.type==='extra'||a.type==='unextra')return extraAction(r,p,a)
  if(r.phase!=='play'||r.turn!==a.turn)return
  if(r.game>=4)return socialAction(r,p,a,demo)
  if(numGame(r.game)){
@@ -428,7 +471,7 @@ function action(r,id,a,demo=false){
 }
 function view(r,id){
  const done=r.phase==='done'
- return {...socialView(r,id),consent:r.consent||null,mood:r.mood,game:r.game,topic:r.topic,phase:r.phase,round:r.round,turn:r.turn,winner:r.winner,q:r.q,correct:done?r.correct:null,messages:r.messages.filter(m=>m.seq>(r.players.find(p=>p.id===id)?.since||0)),players:r.players.map(p=>{
+ return {...socialView(r,id),consent:r.consent||null,mood:r.mood,flavors:r.flavors||[],extras:extrasView(r,id),game:r.game,topic:r.topic,phase:r.phase,round:r.round,turn:r.turn,winner:r.winner,q:r.q,correct:done?r.correct:null,messages:r.messages.filter(m=>m.seq>(r.players.find(p=>p.id===id)?.since||0)),players:r.players.map(p=>{
   const own=p.id===id
   return {id:p.id,name:p.name,points:p.points,audio:p.audio,video:p.video,answered:p.vote!==null,
    vote:own||done?p.vote:null,secret:own&&!done?null:Array.isArray(p.secret)?p.secret[0]:p.secret,
@@ -447,7 +490,7 @@ function socialStart(r,demo){
  const {players:ps,game:g}=r
  if(r.phase==='play'||ps.length<games[g].min)return
  if(r.round===5&&(g===5||g===6))lobby(r)
- if(!r.round||!r.deck?.length||g===9)r.deck=shuffle(g===9?yarns[r.mood]:g===5?candidates[r.mood]:themes[r.mood])
+ if(!r.round||!r.deck?.length||g===9)r.deck=shuffle(pool(r,kindFor(g)))
  r.round++;r.turn++;r.phase='play';r.winner=null;r.correct=null;r.result='';r.q=null
  for(const p of ps)Object.assign(p,{vote:null,secret:null,tries:0,last:'',hints:[]})
  r.actor=ps[(r.round-1+(demo?1:0))%ps.length].id
@@ -533,12 +576,25 @@ games.push(
  {name:'Trazos',color:'#ffc564',min:2,desc:'Dibujá la palabra secreta y mirá quién la adivina primero.',rules:'Una persona dibuja con el mouse o el dedo. El resto escribe sus intentos. Quien dibuja y quien acierta primero ganan un punto. Podés pasar para cambiar el turno.'},
  {name:'Anécdotas',color:'#c7b1ff',min:3,desc:'Contá una historia del grupo y votá la que más te hizo reír.',rules:'Cada persona cuenta una historia por la llamada o el chat. Al terminar el turno, le pasa la palabra a la siguiente. Voten su favorita sin votarse a ustedes mismos. Cada voto vale un punto. Si quieren un clip, pidan permiso antes de empezar.'}
 )
-const moods=['Suave','Ácido','Humor negro']
+const moods=['Suave','Ácido','Sin filtro']
 const usesMood=i=>[1,5,6,7,8,9].includes(i)
-let mood=0
+let mood=0,flavors=[0,1,2]
+const kindFor=g=>({1:'either',5:'likely',6:'words',7:'words',8:'words',9:'yarns'})[g]||null
+// Mazo de un juego: el nivel elegido, o en Sin filtro los tipos marcados, más lo que sumó el grupo.
+function pool(r,kind){
+ const base={either:dilemmas,likely:candidates,words:themes,yarns}[kind]
+ const list=r.mood<2?base[r.mood]||base[0]:(r.flavors?.length?r.flavors:[0]).flatMap(f=>wild[kind][f]||[])
+ return list.concat((r.extra||[]).filter(x=>x.kind===kind).map(x=>x.value))
+}
+if(typeof document!=='undefined')document.addEventListener('change',e=>{
+ if(e.target.name==='mood'){const box=e.target.form?.querySelector('.flavors')||document.querySelector('dialog .flavors');if(box)box.hidden=e.target.value!=='2'}
+ if(e.target.name==='flavor'){const n=document.querySelector('.flavorNote[data-f="'+e.target.value+'"]');if(n)n.hidden=!e.target.checked}
+})
 function moodField(i){
  if(!usesMood(i))return ''
- return '<fieldset class="mood"><legend>Nivel de humor</legend>'+moods.map((m,j)=>'<label><input type="radio" name="mood" value="'+j+'" '+(mood===j?'checked':'')+'><span>'+m+'</span></label>').join('')+'</fieldset>'
+ return '<fieldset class="mood"><legend>Nivel de humor</legend>'+moods.map((m,j)=>'<label><input type="radio" name="mood" value="'+j+'" '+(mood===j?'checked':'')+'><span>'+m+'</span></label>').join('')+'</fieldset>'+
+  '<fieldset class="flavors" '+(mood===2?'':'hidden')+'><legend>Tipos de humor</legend>'+flavorNames.map((f,j)=>'<label><input type="checkbox" name="flavor" value="'+j+'" '+(flavors.includes(j)?'checked':'')+'><span>'+esc(f)+'</span></label>').join('')+
+  flavorNotes.map((n,j)=>n?'<p class="small flavorNote" data-f="'+j+'" '+(flavors.includes(j)?'':'hidden')+'>'+esc(n)+'</p>':'').join('')+'</fieldset>'
 }
 const dilemmas=[either,[
  ['Mandar tu historial de búsquedas al grupo','Que tu ex elija tu próxima cita'],
@@ -600,6 +656,16 @@ function anecdote(r,p,a,demo){
  }
  return true
 }
+function extrasPanel(s){
+ const x=s.extras
+ if(demo||!x?.kind)return ''
+ const t={either:['Sumá un «¿Qué preferís?»','Opción A','Opción B',80],likely:['Sumá una pregunta','¿Quién es más probable que…?','',140],words:['Sumá una palabra','Ej. Mate','',24],yarns:['Sumá una consigna','La vez que…','',140]}[x.kind]
+ const input=(ph,i)=>'<input autocomplete="off" required maxlength="'+t[3]+'" placeholder="'+esc(ph)+'" aria-label="'+esc(ph)+'" data-i="'+i+'">'
+ return '<section class="extras"><h3>'+t[0]+'</h3><p class="small">Se mezcla con el mazo de esta partida. Hasta 5 por persona.</p>'+
+  '<form id="extra" class="extraForm">'+input(t[1],0)+(t[2]?input(t[2],1):'')+'<button class="btn">Sumar</button></form>'+
+  (x.mine.length?'<ul class="extraList">'+x.mine.map(m=>'<li><span>'+esc(m.text)+'</span><button type="button" class="btn small" data-act="unextra:'+m.id+'" aria-label="Sacar '+esc(m.text)+'">Sacar</button></li>').join('')+'</ul>':'')+
+  (x.others?'<p class="small">El resto del grupo sumó '+x.others+(x.others===1?' pregunta.':' preguntas.')+'</p>':'')+'</section>'
+}
 function storyPanel(s){
  const can=room||s.actor===me
  return '<h2>'+(s.actor===me?'¡Te toca contar!':'Cuenta '+esc(s.actorName))+'</h2><p class="note">'+esc(s.prompt)+'</p>'+
@@ -631,15 +697,17 @@ function takeSetup(){
  if(el('topic'))topic=el('topic').value
  const choice=dlg.querySelector('input[name=mood]:checked')
  if(choice)mood=Number(choice.value)
+ if(dlg.querySelector('.flavors'))flavors=[...dlg.querySelectorAll('input[name=flavor]:checked')].map(i=>Number(i.value))
  if(el('series')){seriesIndex=Number(el('series').value);customSeries=el('customSeries').value.trim()}
 }
 function setTheme(r){
- r.mood=mood;r.series=seriesIndex;r.custom=customSeries
+ r.mood=mood;r.flavors=flavors.slice();r.series=seriesIndex;r.custom=customSeries
 }
 function themeTitle(r){
  return r.series===6?r.custom||'Historias del grupo':series[r.series]?.[0]||'Anécdotas'
 }
 function themePrompt(r){
+ if(r.mood===2&&series[r.series]){const fs=r.flavors?.length?r.flavors:[0];return wild.series[fs[Math.floor(Math.random()*fs.length)]][r.series]}
  return series[r.series]?.[1+r.mood]||r.custom||'¿Cuál fue el momento más gracioso?'
 }
 function recorderHero(){
@@ -649,6 +717,11 @@ function recorderHero(){
 function setupHero(){
  return '<div class="toptest">'+buttons('table','Jugar en persona','btn','people')+buttons('diagnose' ,'Probar conexión','','video')+buttons('demo','Jugar una demo','','play')+'</div>'
 }
+
+// Generado por tools/wild.mjs desde humor-sin-filtro.md. No editar a mano.
+const flavorNames=["Absurdo","Ácido / irónico","Negro","Picante +18"]
+const flavorNotes=["","","Incluye muerte, velorios y herencias. Si alguien pasó un duelo reciente, mejor no marcarlo.","Contenido adulto. Cualquiera puede pasar una consigna."]
+const wild={"either":[[["Que cada vez que mentís suene una alarma de auto","Que cada vez que decís la verdad te aplaudan"],["Que tus lágrimas sean fernet","Que tu sudor sea salsa golf y te sigan los perros del barrio"],["Que tus mascotas hablen solo para criticarte","Que tus plantas te aplaudan cada vez que llegás"],["Que tu sombra se vaya con tu ex","Que tu reflejo te deje en visto"],["Que cada puerta te pida una adivinanza","Que cada escalera tenga un escalón invisible de más"],["Tener música de fondo que delata lo que sentís","Tener un narrador que comenta tus decisiones"],["Estornudar papel picado","Tener hipo de burbujas"],["Tener que anunciar en voz alta cada vez que entrás a un lugar","Que una banda de vientos te siga a todos lados"]],[["Que el grupo vote tu peor foto de perfil","Que tu vieja elija la próxima"],["Que tu ex le dé like a tu pareja nueva","Que tu ex te mande «felicitaciones» a las tres de la mañana"],["Que se publique tu tiempo de pantalla","Que se publique tu historial de Mercado Libre"],["Escuchar lo que el grupo dice de vos cuando no estás","Que el grupo escuche lo que decís de ellos"],["Que tu vieja lea tus chats con tus amigos","Que tus amigos lean tus chats con tu vieja"],["Ser el que dice «llego en cinco» desde la cama","Ser el que dice «nos juntamos un día» hace nueve años"],["Que tus suegros escuchen tus audios de cuatro minutos","Que tu jefe escuche tus audios del viernes a la noche"],["Que tu primera cita lea tus chats con tu ex","Que tu ex lea tus chats con tu cita"]],[["Que tu velorio tenga más gente que tu casamiento","Que tenga menos gente que la reunión de consorcio"],["Que tu entierro lo organice tu ex","Que lo organice tu cuñado y cobre entrada"],["Morir haciendo algo heroico y que nadie te crea","Morir de forma ridícula y salir en todos los noticieros"],["Morir joven y que te recuerden por una foto horrible","Vivir 90 años y que nadie se acuerde de tu nombre"],["Que tu herencia sea la pelea eterna entre tus hermanos","Que sea una moto que nadie sabe de quién es"],["Que tu testamento se lea en el grupo de la familia","Que lo redacte tu cuñado"],["Reencarnar en tu propia mascota","Que tu mascota sea tu ex reencarnado y te siga juzgando"],["Que en tu velorio pasen tus audios","Que en tu velorio pasen tus búsquedas"]],[["Que se filtre tu historial de búsqueda privada","Que se filtren tus audios de las tres de la mañana"],["Un beso épico en público con alguien que no te gusta","Un beso horrible con alguien que te encanta"],["Que tu vieja vea tu perfil de Tinder","Que lo vea tu viejo y te dé consejos"],["Que tu crush te vea en tu peor resaca","Que te vea bailando solo en tu casa"],["Que tu playlist íntima suene en la fiesta de la empresa","Que suene en el cumpleaños de tu abuela"],["Que tus amigos lean tus mensajes de cuando estabas enamorado","Que los lea esa persona"],["Que tu ex te mande un «hola» a las tres de la mañana","Que tu crush te deje en visto con tu mejor foto"],["Que en la primera cita te reconozca el mozo de la anterior","Que te reconozca el ex de tu cita"]]],"likely":[["¿Quién le pediría perdón a un mueble después de chocarlo?","¿Quién terminaría de intendente de un pueblo por error?","¿Quién iría a votar con su perro y se ofendería porque no lo dejan pasar?","¿Quién se perdería en un shopping y armaría una vida nueva adentro?","¿Quién ganaría una discusión contra un contestador automático?","¿Quién le haría un cumpleaños de 15 a su auto?","¿Quién se colaría en un casamiento ajeno y terminaría dando el discurso?","¿Quién hablaría veinte minutos con un maniquí y le pediría perdón al irse?"],["¿Quién se pondría de novio para no pagar alquiler?","¿Quién dice «no soy celoso» con la ubicación de su pareja abierta?","¿Quién sigue en un grupo con su ex «por las cosas de la casa» y nunca se fue?","¿Quién da consejos de pareja estando soltero hace cinco años?","¿Quién deja en visto al grupo pero comenta historias de desconocidos?","¿Quién cobraría por ser padrino de casamiento?","¿Quién te dice «no te lo tomes a mal» antes de destruirte?","¿Quién mandó una captura del chat a la persona de la captura?"],["¿Quién dejaría un video póstumo con chistes internos que nadie entiende?","¿Quién pondría una cláusula en el testamento para que su ex no vaya al velorio?","¿Quién revisaría el celular del muerto antes que la policía?","¿Quién usaría «se me murió el celular» por cuarta vez con el mismo celular?","¿Quién se sacaría una selfie en el velorio y la subiría con filtro?","¿Quién le dejaría las deudas en el testamento al que más lo quería?","¿Quién saldría en el noticiero por la razón más estúpida posible?","¿Quién le contaría un chiste al cura en pleno responso?"],["¿Quién mandó un mensaje picante al grupo equivocado?","¿Quién tiene más fotos comprometedoras en la nube?","¿Quién se puso de novio en una despedida de soltero ajena?","¿Quién pasó de «no busco nada serio» a convivir en tres meses?","¿Quién se haría el dormido para no irse de una casa ajena?","¿Quién tiene el perfil de citas más mentiroso y lo sigue defendiendo?","¿Quién confundió una mirada con un coqueteo y se mandó igual?","¿Quién le escribe «tenemos que hablar» a su ex a las cuatro de la mañana?"]],"words":[[["Unicornio","Cuerno","","Tiene que ver con «cuerno». Empieza con U."],["Ovni","Platillo","","Tiene que ver con «platillo». Empieza con O."],["Sirena","Cola","","Tiene que ver con «cola». Empieza con S."],["Dinosaurio","Fósil","","Tiene que ver con «fósil». Empieza con D."],["Pato","Laguna","","Tiene que ver con «laguna». Empieza con P."],["Mago","Galera","","Tiene que ver con «galera». Empieza con M."],["Gnomo","Jardín","","Tiene que ver con «jardín». Empieza con G."],["Pulpo","Tentáculos","","Tiene que ver con «tentáculos». Empieza con P."],["Alpaca","Escupir","","Tiene que ver con «escupir». Empieza con A."],["Aspiradora","Polvo","","Tiene que ver con «polvo». Empieza con A."],["Pirata","Loro","","Tiene que ver con «loro». Empieza con P."],["Momia","Vendas","","Tiene que ver con «vendas». Empieza con M."]],[["Ex","Foto rota","","Tiene que ver con «foto rota». Empieza con E."],["Cuñado","Asado","","Tiene que ver con «asado». Empieza con C."],["Terapeuta","Diván","","Tiene que ver con «diván». Empieza con T."],["Corbata","Jefe","","Tiene que ver con «jefe». Empieza con C."],["Aro de luz","Influencer","","Tiene que ver con «influencer». Empieza con A."],["Micrófono","Coach","","Tiene que ver con «coach». Empieza con M."],["Doble tilde","WhatsApp","","Tiene que ver con «whatsapp». Empieza con D."],["Tarot","Cartas","","Tiene que ver con «cartas». Empieza con T."],["Selfie","Pose","","Tiene que ver con «pose». Empieza con S."],["Balanza","Dieta","","Tiene que ver con «dieta». Empieza con B."],["Pesas","Gimnasio","","Tiene que ver con «gimnasio». Empieza con P."],["Pádel","Paleta","","Tiene que ver con «paleta». Empieza con P."]],[["Ataúd","Velorio","","Tiene que ver con «velorio». Empieza con A."],["Escribano","Testamento","","Tiene que ver con «testamento». Empieza con E."],["Crucifijo","Exorcismo","","Tiene que ver con «exorcismo». Empieza con C."],["Meteorito","Fin del mundo","","Tiene que ver con «fin del mundo». Empieza con M."],["Bisturí","Autopsia","","Tiene que ver con «autopsia». Empieza con B."],["Ouija","Espíritu","","Tiene que ver con «espíritu». Empieza con O."],["Guillotina","Cuello","","Tiene que ver con «cuello». Empieza con G."],["Bomba","Cable rojo","","Tiene que ver con «cable rojo». Empieza con B."],["Piraña","Dientes","","Tiene que ver con «dientes». Empieza con P."],["Fantasma","Sábana","","Tiene que ver con «sábana». Empieza con F."],["Corona de flores","Velorio","","Tiene que ver con «velorio». Empieza con C."],["Mafioso","Sombrero","","Tiene que ver con «sombrero». Empieza con M."]],[["Telo","Cama redonda","","Tiene que ver con «cama redonda». Empieza con T."],["Tanga","Cola","","Tiene que ver con «cola». Empieza con T."],["Despedida de soltera","Velo","","Tiene que ver con «velo». Empieza con D."],["Chupón","Cuello","","Tiene que ver con «cuello». Empieza con C."],["Striptease","Silla","","Tiene que ver con «silla». Empieza con S."],["Esposas","Llave","","Tiene que ver con «llave». Empieza con E."],["Jacuzzi","Burbujas","","Tiene que ver con «burbujas». Empieza con J."],["Berenjena","Emoji","","Tiene que ver con «emoji». Empieza con B."],["Boliche","Pista","","Tiene que ver con «pista». Empieza con B."],["Lencería","Encaje","","Tiene que ver con «encaje». Empieza con L."],["Ostras","Concha","","Tiene que ver con «concha». Empieza con O."],["Beso","Labios","","Tiene que ver con «labios». Empieza con B."]]],"yarns":[["La situación más ridícula en la que tuviste que mantener la cara seria.","La vez que una mentira chiquita se te fue completamente de las manos.","El lugar más insólito donde te quedaste dormido.","Esa vez que un animal te ganó una discusión.","La compra más inútil que hiciste convencido de que te cambiaba la vida.","El malentendido que terminó con vos haciendo algo que nadie te pidió."],["La vez que te hiciste el humilde y quedó clarísimo que no.","El regalo que fingiste que te encantó y sacás solo cuando viene esa persona.","El consejo que diste con total seguridad y fue un desastre.","La vez que hablaste mal de alguien y estaba atrás tuyo (sin nombres).","El grupo de WhatsApp del que te fuiste con más drama.","La opinión que defendiste a muerte y hoy te da vergüenza."],["La vez que te tentaste de risa en un lugar donde estaba prohibido reírse.","La excusa trágica que inventaste para zafar y que alguien se creyó demasiado.","El momento en que pensaste «acá me muero» por algo que hoy da risa.","La herencia o el recuerdo familiar más inútil que tenés.","La peor forma en que te enteraste de algo, por el medio más inapropiado.","El chiste que hiciste en el peor momento y salió bien igual."],["La peor cita que tuviste, con los detalles que te banques contar.","La vez que casi te descubren en una situación comprometedora.","El mensaje subido de tono que mandaste a la persona equivocada.","La excusa más creativa para no quedarte a dormir.","La vez que te hiciste el ganador y terminaste solo.","El lugar más insólito donde diste un beso."]],"series":[["¿Qué plan arrancó con «es un toque» y terminó en otra provincia?","¿Qué discusión terminó con alguien enojado por algo que pasó en un sueño?","¿Quién le pondría a su hijo el nombre de un lateral suplente de 2003?","¿Quién pediría casamiento en la pantalla del Monumental justo cuando hacen un gol en contra?","¿Qué hiciste que terminó con un bombero, un cerrajero o un veterinario?","¿Qué animal estás seguro de que te tiene bronca personal?"],["¿Qué idea apoyaron todos los varones del grupo que ninguna persona sensata hubiera aprobado?","¿Qué captura pasó por tres grupos antes de que la protagonista se enterara?","¿Quién defiende a Boca con argumentos que no usaría ni el abogado del club?","¿Quién explica la última final perdida con una teoría más larga que el partido?","¿Qué hiciste que te obligó a pedir perdón con un regalo caro?","¿Qué escena de vergüenza pública ensayaste más que una entrevista de trabajo?"],["¿Qué idea del grupo, si salía mal, terminaba en el noticiero de la noche?","¿Qué pelea fue tan larga que tendría que figurar en el testamento?","¿Quién dejaría escrito que en su velorio no se aceptan coronas de River?","¿Quién pediría que lo entierren con la entrada de Madrid como si fuera el documento?","¿Qué hiciste que, si se enteraba tu vieja, te mataba de verdad?","¿De qué forma estúpida estás seguro de que se te termina todo?"],["¿Qué hizo uno para levantarse a alguien que hoy no repetiría ni borracho?","¿Qué mensaje analizaron entre todas durante una hora y decía «jaja»?","¿Quién cortaría una cita porque juega Boca y lo diría sin culpa?","¿Quién llevó una cita al Monumental y miró más el partido que a la persona?","¿Qué foto o mensaje tuviste que borrar para todos a los tres segundos?","¿Qué situación íntima ridícula ya ensayaste en tu cabeza por si pasa?"]]}
 
 const palette=['#191823','#e13150','#2576dc','#168158','#f9ac20','#9531b9','#ffffff']
 let lines=[],stroke=null,brush=0,thick=6,lastTick=0,serialDraw=0
@@ -788,6 +861,7 @@ function create(i,kind='create',invitation=''){
   e.preventDefault()
   if(loading)return
   takeSetup()
+  if(!join&&usesMood(i)&&mood===2&&!flavors.length){el('error').textContent='Elegí al menos un tipo de humor.';return}
   if(change){setTheme(room);lobby(room,i,topic);dlg.close();broadcast();return}
   if(trial){dlg.close();beginDemo(i);return}
   myName=el('name').value.trim()
@@ -832,9 +906,9 @@ function receive(s){
   $('.chat').hidden=demo
  }
  document.body.style.setProperty('--color',games[s.game].color)
- $('.roomhead').innerHTML='<h2>'+games[s.game].name+(usesMood(s.game)?'<span class="level">'+esc(moods[s.mood])+'</span>':'')+'</h2><div class="row">'+(demo?'<strong>Demo · 2 simulados</strong>':buttons('invite','Sala <span class="code">'+esc(code)+'</span>','btn','copy'))+(room?buttons('switch','Cambiar juego','btn','switch'):'')+'</div>'
+ $('.roomhead').innerHTML='<h2>'+games[s.game].name+(usesMood(s.game)?'<span class="level">'+esc(s.mood===2&&s.flavors?.length?s.flavors.map(f=>flavorNames[f]).join(' · '):moods[s.mood])+'</span>':'')+'</h2><div class="row">'+(demo?'<strong>Demo · 2 simulados</strong>':buttons('invite','Sala <span class="code">'+esc(code)+'</span>','btn','copy'))+(room?buttons('switch','Cambiar juego','btn','switch'):'')+'</div>'
  renderTiles();renderRecord()
- if(!prev||prev.topic!==s.topic||!!prev.q!==!!s.q||prev.turn!==s.turn||prev.phase!==s.phase||JSON.stringify(prev.players)!==JSON.stringify(s.players))board()
+ if(!prev||prev.topic!==s.topic||!!prev.q!==!!s.q||prev.turn!==s.turn||prev.phase!==s.phase||JSON.stringify(prev.players)!==JSON.stringify(s.players)||JSON.stringify(prev.extras)!==JSON.stringify(s.extras))board()
  let msgs=$('.messages')
  msgs.innerHTML=s.messages.map(m=>'<div><b>'+esc(m.name)+'</b> '+esc(m.text)+'</div>').join('')
  msgs.scrollTop=msgs.scrollHeight
@@ -876,6 +950,7 @@ function renderTiles(){
 function board(){
  const s=state,g=games[s.game],own=s.players.find(p=>p.id===me),done=s.phase==='done',guess=numGame(s.game),free=guess||s.game===4||s.game>=7
  const box=$('.board'),old=$('#guess input'),focus=old&&document.activeElement===old
+ const extraIn=[...document.querySelectorAll('#extra input')],extraDraft=extraIn.map(i=>i.value),extraFocus=extraIn.indexOf(document.activeElement)
  let out=''
  if(s.phase==='lobby'){
   const need=g.min-s.players.length
@@ -883,6 +958,7 @@ function board(){
   if(s.game===3)out+=room?category().replace('id="topic"','id="lobbyTopic"'):'<b>'+esc(s.topic)+'</b>'
   if(need>0)out+='<p class="result">'+(need===1?'Falta una persona.':'Faltan '+need+' personas.')+'</p>'+buttons('invite','Invitar amigos','btn dark wide','people')
   else out+=room?buttons('next','Empezar partida','btn dark wide','play'):'<p class="result">Esperando a que '+esc(s.players[0].name)+' inicie la partida.</p>'
+  out+=extrasPanel(s)
  }else{
   out+='<div class="pill">'+(s.game===3?esc(s.topic)+' · ':'')+'Ronda '+s.round+(free?'':' de 5')+'</div>'
   if(s.game>=4)out+=socialBoard(s,own,done)
@@ -928,6 +1004,20 @@ function board(){
    const value=inputs.map(i=>i.value.trim())
    if(value.some(x=>!normalize(x))||new Set(value.map(normalize)).size!==3){show('Escribí tres frases distintas.');return}
    send({type:'story',turn:s.turn,value})
+  }
+ }
+ if(el('extra')){
+  const inputs=[...el('extra').querySelectorAll('input')]
+  inputs.forEach((x,i)=>x.value=extraDraft[i]||'')
+  if(extraFocus>=0)inputs[extraFocus]?.focus()
+  el('extra').onsubmit=e=>{
+   e.preventDefault()
+   const v=inputs.map(i=>i.value.trim())
+   if(v.some(x=>!x))return
+   if(v.length===2&&normalize(v[0])===normalize(v[1])){show('Escribí dos opciones distintas.');return}
+   if(s.extras.mine.length>=5){show('Ya sumaste 5. Sacá una para agregar otra.');return}
+   send({type:'extra',value:v.length===2?v:v[0]})
+   inputs.forEach(i=>i.value='');inputs[0].focus()
   }
  }
  if(box.querySelector('select'))box.querySelector('select').onchange=e=>{topic=e.target.value;room.topic=topic;broadcast()}
@@ -983,6 +1073,7 @@ function init(){
    case 'vote':send({type:'vote',turn:state.turn,value:n});break
    case 'studio':studioSetup();break
    case 'diagnose':diagnose();break
+   case 'unextra':send({type:'unextra',value:n});break
    case 'told':send({type:'told',turn:state.turn});break
    case 'undo':case 'clear':drawSend({op:act});break
    case 'brush':thick=thick===6?13:6;b.textContent=thick===6?'Fino':'Grueso';break
@@ -1473,7 +1564,7 @@ function studioSetup(){
    const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}},audio:{echoCancellation:true}})
    if(!dlg.open||el('solo')!==form){stream.getTracks().forEach(t=>t.stop());return}
    studio={stream,title:themeTitle(options)}
-   modal('<h2>'+esc(studio.title)+'</h2><p>'+esc(seriesIndex===7?shuffle(yarns[mood])[0]:themePrompt(options))+'</p><video id="studioVideo" playsinline muted autoplay></video><p class="small">Vista previa · Se conserva el ancho completo de la cámara.</p>'+buttons('soloStart','Grabar ahora','btn dark wide','video'))
+   modal('<h2>'+esc(studio.title)+'</h2><p>'+esc(seriesIndex===7?shuffle(pool({mood,flavors},'yarns'))[0]:themePrompt(options))+'</p><video id="studioVideo" playsinline muted autoplay></video><p class="small">Vista previa · Se conserva el ancho completo de la cámara.</p>'+buttons('soloStart','Grabar ahora','btn dark wide','video'))
    const v=el('studioVideo');v.muted=true;v.srcObject=stream;await v.play()
    dlg.querySelector('[data-act=soloStart]').onclick=e=>{
     const b=e.currentTarget
